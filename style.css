@@ -254,6 +254,11 @@ h1 {
     transition: all 0.2s ease;
 }
 
+.btn-save-device {
+    margin-top: 10px;
+    background: linear-gradient(45deg, var(--neon-yellow), var(--neon-green));
+}
+
 @media (hover: hover) {
     .btn-download:hover {
         transform: translateY(-2px);

@@ -7,6 +7,7 @@ const dropZone = document.getElementById("drop-zone");
 const fileInput = document.getElementById("file-input");
 const convertBtn = document.getElementById("convert-btn");
 const downloadZipBtn = document.getElementById("download-zip-btn");
+const saveDeviceBtn = document.getElementById("save-device-btn");
 const chartArea = document.getElementById("chart-area");
 const metaArea = document.getElementById("meta-area");
 const dropText = document.getElementById("drop-text");
@@ -72,6 +73,19 @@ function showEl(el, visible, display) {
     el.style.display = visible ? (display || "block") : "none";
 }
 
+// "Guardar en el móvil" solo se ofrece en la app Android/iOS y en navegadores móviles.
+function isMobileDevice() {
+    if (isNativeApp()) return true;
+    const ua = navigator.userAgent || "";
+    return /Android|iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+// Muestra/oculta los botones de descarga del resultado (el de móvil solo cuando aplica).
+function setDownloadVisible(visible) {
+    showEl(downloadZipBtn, visible);
+    showEl(saveDeviceBtn, visible && isMobileDevice());
+}
+
 // Aviso no bloqueante. alert() se cuelga o se omite en varios WebViews/PWA y bloquea la página.
 let toastTimer = null;
 function notify(message, kind) {
@@ -111,7 +125,7 @@ function resetOutputs() {
     chartArea.value = "";
     metaArea.value = "";
     convertBtn.style.display = "none";
-    downloadZipBtn.style.display = "none";
+    setDownloadVisible(false);
 }
 
 // keepTitles: al cambiar de idioma con un resultado ya mostrado, los títulos son nombres de archivo y no se tocan.
@@ -219,7 +233,7 @@ function handleFiles(files) {
     chartArea.value = "";
     metaArea.value = "";
     currentPack = null;
-    downloadZipBtn.style.display = "none";
+    setDownloadVisible(false);
     renderWarnings([]);
     renderFileNames();
 
@@ -607,7 +621,7 @@ async function runConversion() {
     convertBtn.disabled = true;
     try {
         const res = direction === "inverse" ? await runInverse() : await runForward();
-        downloadZipBtn.style.display = "block";
+        setDownloadVisible(true);
         // En modo inverso los avisos ya aparecen en el panel derecho; en modo normal se listan aquí.
         renderWarnings(direction === "forward" ? res.warnings : []);
         if (res.warnings.length) setStatus(direction === "inverse" ? "done.warn.inverse" : "done.warn.forward", { n: res.warnings.length });
@@ -620,7 +634,7 @@ async function runConversion() {
         chartArea.value = "";
         metaArea.value = "";
         currentPack = null;
-        downloadZipBtn.style.display = "none";
+        setDownloadVisible(false);
         return null;
     } finally {
         convertBtn.disabled = false;
@@ -629,46 +643,90 @@ async function runConversion() {
 
 convertBtn.addEventListener("click", runConversion);
 
+// Construye el ZIP del resultado actual (pack normal, o mod de V-Slice si usa eventos del Modder's Tools Pack).
+async function buildPackBlob() {
+    const zip = new JSZip();
+    if (currentPack.modIds && currentPack.modIds.length) {
+        // Estructura de mod de V-Slice: <mod>/_polymod_meta.json, scripts/, shaders/…, data/songs/<id>/<id>-chart|metadata.json
+        const root = `${currentPack.songKey}-mod`;
+        const rel = CC.packFilesFor(currentPack.modIds);
+        for (const path of rel) {
+            let data;
+            try {
+                const res = await fetch("modpack/" + path.split("/").map(encodeURIComponent).join("/"));
+                if (!res.ok) throw new Error("HTTP " + res.status);
+                data = await res.arrayBuffer();
+            } catch (err) {
+                throw new Error(tr("err.modpack", { file: path }));
+            }
+            if (path === "_polymod_meta.json") {
+                // Se conserva la autoría original del pack; se añade el nombre del mod generado.
+                try {
+                    const meta = JSON.parse(new TextDecoder().decode(data));
+                    meta.title = `${currentPack.songKey} (Chart Converter)`;
+                    meta.description = `Chart + extra events (Modder's Tools Pack). ${CC.GENERATED_BY}`;
+                    data = JSON.stringify(meta, null, 2);
+                } catch (e) { /* se deja tal cual */ }
+            }
+            zip.file(`${root}/${path}`, data);
+        }
+        currentPack.files.forEach(f => zip.file(`${root}/data/songs/${currentPack.songKey}/${f.name}`, f.content));
+    } else {
+        currentPack.files.forEach(f => zip.file(f.name, f.content));
+    }
+    return zip.generateAsync({ type: "blob" });
+}
+
 downloadZipBtn.addEventListener("click", async () => {
     if (!currentPack || !requireJSZip()) return;
     downloadZipBtn.disabled = true;
     try {
-        const zip = new JSZip();
-        if (currentPack.modIds && currentPack.modIds.length) {
-            // Estructura de mod de V-Slice: <mod>/_polymod_meta.json, scripts/, shaders/…, data/songs/<id>/<id>-chart|metadata.json
-            const root = `${currentPack.songKey}-mod`;
-            const rel = CC.packFilesFor(currentPack.modIds);
-            for (const path of rel) {
-                let data;
-                try {
-                    const res = await fetch("modpack/" + path.split("/").map(encodeURIComponent).join("/"));
-                    if (!res.ok) throw new Error("HTTP " + res.status);
-                    data = await res.arrayBuffer();
-                } catch (err) {
-                    throw new Error(tr("err.modpack", { file: path }));
-                }
-                if (path === "_polymod_meta.json") {
-                    // Se conserva la autoría original del pack; se añade el nombre del mod generado.
-                    try {
-                        const meta = JSON.parse(new TextDecoder().decode(data));
-                        meta.title = `${currentPack.songKey} (Chart Converter)`;
-                        meta.description = `Chart + extra events (Modder's Tools Pack). ${CC.GENERATED_BY}`;
-                        data = JSON.stringify(meta, null, 2);
-                    } catch (e) { /* se deja tal cual */ }
-                }
-                zip.file(`${root}/${path}`, data);
-            }
-            currentPack.files.forEach(f => zip.file(`${root}/data/songs/${currentPack.songKey}/${f.name}`, f.content));
-        } else {
-            currentPack.files.forEach(f => zip.file(f.name, f.content));
-        }
-        const blob = await zip.generateAsync({ type: "blob" });
-        await saveFile(blob, currentPack.name);
+        await saveFile(await buildPackBlob(), currentPack.name);
     } catch (err) {
         console.error(err);
         notify(tr("err.zip", { msg: err.message }), "error");
     } finally {
         downloadZipBtn.disabled = false;
+    }
+});
+
+// Guarda el resultado directo en el almacenamiento del teléfono (Documentos/ChartConverter), sin hoja de compartir.
+async function saveToDevice(blob, filename) {
+    if (isNativeApp()) {
+        const { Filesystem } = (window.Capacitor && window.Capacitor.Plugins) || {};
+        if (!Filesystem) throw new Error(tr("err.noplugins"));
+        try {
+            // Android antiguo (≤ 9/10) pide permiso de almacenamiento para escribir en Documentos; en los nuevos no hace falta.
+            if (typeof Filesystem.requestPermissions === "function") await Filesystem.requestPermissions().catch(() => {});
+            await Filesystem.writeFile({
+                path: `ChartConverter/${filename}`,
+                data: await blobToBase64(blob), // sin 'encoding' = base64
+                directory: "DOCUMENTS",
+                recursive: true
+            });
+            notify(tr("save.done", { file: filename }));
+        } catch (err) {
+            // Sin acceso a Documentos (permiso denegado / iOS): se cae a la hoja de compartir, que siempre funciona.
+            console.warn("Guardado directo falló, se abre la hoja de compartir:", err);
+            await saveNative(blob, filename);
+        }
+        return;
+    }
+    // Navegador móvil: descarga normal (va a la carpeta Descargas); la PWA de iOS usa la hoja de compartir.
+    await saveFile(blob, filename);
+}
+
+saveDeviceBtn.addEventListener("click", async () => {
+    if (!currentPack || !requireJSZip()) return;
+    saveDeviceBtn.disabled = true;
+    try {
+        await saveToDevice(await buildPackBlob(), currentPack.name);
+    } catch (err) {
+        if (isCancel(err)) return;
+        console.error(err);
+        notify(tr("err.save", { msg: err.message }), "error");
+    } finally {
+        saveDeviceBtn.disabled = false;
     }
 });
 
