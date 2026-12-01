@@ -96,11 +96,11 @@ test("eventos inline de Psych 0.7+/1.0 (FocusCamera y Add Camera Zoom)", () => {
 test("eventos sin equivalente en V-Slice se avisan (antes se perdían en silencio)", () => {
     const r = CC.convertPsychToVSlice({
         song: { song: "A", bpm: 100, notes: [{ mustHitSection: true, sectionNotes: [] }] },
-        events: [[500, [["Add Camera Zoom", "0.04", ""], ["Screen Shake", "1, 0.05", ""], ["Screen Shake", "2, 0.05", ""]]]]
+        events: [[500, [["Add Camera Zoom", "0.04", ""], ["Set Property", "1, 0.05", ""], ["Set Property", "2, 0.05", ""]]]]
     }, FILE, "063");
     assert.equal(r.warnings.length, 1);
     assert.match(r.warnings[0], /2 evento\(s\)/);
-    assert.match(r.warnings[0], /Screen Shake/);
+    assert.match(r.warnings[0], /Set Property/);
 });
 
 test("chart sin 'notes' lanza un error claro", () => {
@@ -238,11 +238,11 @@ test("events.json: se reconoce por nombre y se valida", () => {
 });
 
 test("events.json: sus eventos se suman al chart sin crear secciones ni dificultades", () => {
-    const extra = [[1000, [["Add Camera Zoom", "0.03", ""], ["Screen Shake", "1, 0.05", ""]]], [3000, [["Add Camera Zoom", "", ""]]]];
+    const extra = [[1000, [["Add Camera Zoom", "0.03", ""], ["Set Property", "1, 0.05", ""]]], [3000, [["Add Camera Zoom", "", ""]]]];
     const r = CC.convertPsychToVSlice(sectionsChart([]), FILE, "063", { extraEvents: extra });
     assert.deepEqual(ev(r, "ZoomCamera").map(e => [e.t, e.v.zoom]), [[1000, 1.03], [3000, 1.015]]);
     assert.deepEqual(ev(r, "FocusCamera").map(e => e.v.char), [0, 1, 0, 1]);
-    assert.ok(r.warnings.some(w => /Screen Shake/.test(w)));
+    assert.ok(r.warnings.some(w => /Set Property/.test(w)));
 });
 
 test("Hey! → PlayAnimation (BF hey, GF cheer) y Play Animation → PlayAnimation", () => {
@@ -571,4 +571,33 @@ test("FNMM: strumLines anidado o en otro JSON del ZIP", async () => {
     r = await CC.readFunkinMakerArchive(mk({ "data.json": { name: "x" }, "chart.json": { strumLines: sl } }));
     assert.ok(Array.isArray(r.data.strumLines));
     await assert.rejects(CC.readFunkinMakerArchive(mk({ "data.json": { name: "x" } })), /data\.json: name/);
+});
+
+test("Modder's Tools Pack: eventos de Psych → eventos del pack + archivos del mod", () => {
+    const fs = require("node:fs"), path = require("node:path");
+    const raw = { song: { song: "t", bpm: 120, speed: 2, notes: [{ sectionNotes: [[0, 1, 0]], mustHitSection: true }],
+        events: [[1000, [["Screen Shake", "1, 0.05", "0.5, 0.02"], ["Play Sound", "boom.ogg", "0.5"], ["Change Character", "dad", "pico"], ["Camera Flash", "FF0000", "1"]]]] } };
+    const r = CC.convertPsychToVSlice(raw, { name: "t.json" }, "auto");
+    const ids = CC.usedPackEvents(r.eventsArr);
+    assert.deepEqual(ids.sort(), ["CharacterChangeEvent", "extra-events-cameraFlashEvent", "extra-events-cameraShakeEvent", "extra-events-playSoundEvent"]);
+    const shake = r.eventsArr.find(e => e.e === "extra-events-cameraShakeEvent");
+    assert.equal(shake.v.duration, 8); // 1 s a 120 bpm = 8 steps
+    assert.equal(r.eventsArr.find(e => e.e === "extra-events-playSoundEvent").v.audioName, "boom");
+    assert.equal(r.eventsArr.find(e => e.e === "extra-events-cameraFlashEvent").v.color, 10); // rojo
+    const files = CC.packFilesFor(ids);
+    assert.ok(files.includes("_polymod_meta.json") && files.includes("scripts/modules/extraEventsSaveHandler.hxc"));
+    files.forEach(f => assert.ok(fs.existsSync(path.join(__dirname, "..", "modpack", f)), f));
+    Object.values(CC.PACK_EVENTS).forEach(ev => ev.files.forEach(f => assert.ok(fs.existsSync(path.join(__dirname, "..", "modpack", f)), f)));
+    assert.deepEqual(CC.packFilesFor(["FocusCamera"]), []);
+});
+
+test("Modder's Tools Pack: inverso (shake, sound, change character → Psych)", () => {
+    const chart = { version: "2.0.0", scrollSpeed: { default: 2 }, notes: { normal: [{ t: 0, d: 0, l: 0 }] },
+        events: [{ t: 1000, e: "extra-events-cameraShakeEvent", v: { intensityCamGame: 0.05, intensityCamHUD: 0.01, duration: 8, direction: 2 } },
+            { t: 2000, e: "extra-events-playSoundEvent", v: { audioName: "boom", vol: 0.5 } },
+            { t: 3000, e: "CharacterChangeEvent", v: { character: "dad", newchar: "pico" } }] };
+    const meta = { songName: "T", playData: { difficulties: ["normal"], characters: { player: "bf", opponent: "dad", girlfriend: "gf" } }, timeChanges: [{ t: 0, bpm: 120 }] };
+    const out = CC.convertVSliceToTarget(chart, meta, "psych063", "t");
+    const txt = JSON.stringify(out.files.map(f => f.content));
+    assert.ok(/Screen Shake/.test(txt) && /Play Sound/.test(txt) && /Change Character/.test(txt));
 });

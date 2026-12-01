@@ -71,6 +71,72 @@
         return b;
     }
 
+    // ------------------------------------------------------------ MODDER'S TOOLS PACK (eventos extra de V-Slice)
+    // Eventos de scripts (.hxc) del "Modder's Tools Pack" (Oliverplays_YT). Si un chart convertido usa alguno, el .zip
+    // se entrega como un mod (carpeta con _polymod_meta.json + scripts/ + data/songs/<id>/ con chart y metadata).
+    // Los archivos viven en modpack/ y se descargan al generar el zip.
+    const PACK_ICON = n => [`shared/images/ui/chart-editor/events/extra-events-${n}.png`, `shared/images/ui/chart-editor/events/extra-events-${n}.xml`];
+    const PACK_CORE = ["_polymod_meta.json", "scripts/modules/extraEventsSaveHandler.hxc"];
+    const PACK_EVENTS = {
+        "extra-events-cameraShakeEvent": { label: "Camera Shake", core: true, files: ["scripts/events/cameraShakeEvent.hxc", ...PACK_ICON("cameraShakeEvent")] },
+        "extra-events-cameraFlashEvent": { label: "Camera Flash", files: ["scripts/events/cameraFlashEvent.hxc", ...PACK_ICON("cameraFlashEvent")] },
+        "extra-events-cameraFadeEvent": { label: "Camera Fade", files: ["scripts/events/cameraFadeEvent.hxc", ...PACK_ICON("cameraFadeEvent")] },
+        "extra-events-cameraRotateEvent": { label: "Camera Rotate", core: true, files: ["scripts/events/cameraRotateEvent.hxc", ...PACK_ICON("cameraRotateEvent")] },
+        "extra-events-playSoundEvent": { label: "Play Sound", files: ["scripts/events/playSoundEvent.hxc", ...PACK_ICON("playSoundEvent")] },
+        "extra-events-vignEvent": { label: "Vignette", core: true, files: ["scripts/events/vignetteEvent.hxc", "scripts/modules/eventHandlers/vignEventHandler.hxc", "shaders/vignette.frag", "shaders/hxc files/vignette.hxc", ...PACK_ICON("vignEvent")] },
+        "extra-events-countDownEvent": { label: "Mid-song Countdown", core: true, files: ["scripts/events/addCountdownEvent.hxc", "scripts/modules/eventHandlers/countDownHandler.hxc", ...PACK_ICON("countDownEvent")] },
+        "extra-events-addLyricsEvent": { label: "Lyrics", core: true, files: ["scripts/events/addLyricsEvent.hxc", "scripts/modules/eventHandlers/lyricsEventHandler.hxc", "fonts/BBHBartle-Regular.ttf", "fonts/vcr.ttf", "fonts/times-new-roman-bold.ttf", ...PACK_ICON("addLyricsEvent")] },
+        "extra-events-trackVolumeEvent": { label: "Track Volume", files: ["scripts/events/trackVolumeEvent.hxc", ...PACK_ICON("trackVolumeEvent")] },
+        "extra-events-movePlayerStrumlineEvent": { label: "Move Player Strumline", files: ["scripts/events/movePlayerStrumlineEvent.hxc", ...PACK_ICON("movePlayerStrumlineEventt")] },
+        "CharacterChangeEvent": { label: "Change Character", files: ["scripts/events/ChangeCharacterEvent.hxc"] },
+        "PlayVideo": { label: "Play Video", files: ["scripts/events/PlayVideoEvent.hxc", "scripts/modules/PVE_VideoModule.hxc"] }
+    };
+
+    // ids de eventos del pack usados por una lista de eventos de V-Slice ([{ e, v, t }]).
+    function usedPackEvents(events) {
+        const ids = new Set();
+        (events || []).forEach(ev => { if (ev && Object.prototype.hasOwnProperty.call(PACK_EVENTS, ev.e)) ids.add(ev.e); });
+        return [...ids];
+    }
+
+    // Archivos (rutas relativas a modpack/) que hay que incluir en el mod para esos eventos, sin duplicados.
+    function packFilesFor(ids) {
+        const list = [];
+        const add = f => { if (!list.includes(f)) list.push(f); };
+        const used = (ids || []).filter(id => Object.prototype.hasOwnProperty.call(PACK_EVENTS, id));
+        if (!used.length) return list;
+        add("_polymod_meta.json");
+        if (used.some(id => PACK_EVENTS[id].core)) PACK_CORE.forEach(add);
+        used.forEach(id => PACK_EVENTS[id].files.forEach(add));
+        return list;
+    }
+
+    // Colores de los eventos Flash/Fade del pack (índice del enum) con su valor RGB.
+    const PACK_COLORS = [
+        ["black", 0, 0x000000], ["blue", 1, 0x0000FF], ["brown", 2, 0xA52A2A], ["cyan", 3, 0x00FFFF], ["gray", 4, 0x808080],
+        ["green", 5, 0x008000], ["lime", 6, 0x00FF00], ["magenta", 7, 0xFF00FF], ["orange", 8, 0xFFA500], ["purple", 9, 0x800080],
+        ["red", 10, 0xFF0000], ["transparent", 11, 0x000000], ["white", 12, 0xFFFFFF], ["yellow", 13, 0xFFFF00]
+    ];
+    function packColorIndex(value, fallback) {
+        const v = String(value == null ? "" : value).trim().toLowerCase();
+        if (!v) return fallback;
+        const byName = PACK_COLORS.find(c => c[0] === v || (v === "grey" && c[0] === "gray") || (v === "pink" && c[0] === "magenta"));
+        if (byName) return byName[1];
+        const m = v.replace(/^(#|0x)/, "");
+        if (/^([0-9a-f]{6}|[0-9a-f]{8})$/.test(m)) {
+            const rgb = parseInt(m.slice(-6), 16);
+            const r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+            let best = fallback, bestD = Infinity;
+            PACK_COLORS.forEach(([n, i, c]) => {
+                if (n === "transparent") return;
+                const d = (r - (c >> 16 & 255)) ** 2 + (g - (c >> 8 & 255)) ** 2 + (b - (c & 255)) ** 2;
+                if (d < bestD) { bestD = d; best = i; }
+            });
+            return best;
+        }
+        return fallback;
+    }
+
     // ------------------------------------------------------------ eventos de Psych (chart y events.json)
     // Los eventos se acumulan "crudos" y se convierten al final (build): algunos necesitan saber el BPM de
     // ese momento (Change Scroll Speed) o la cámara de cada sección (Camera Follow Pos).
@@ -131,6 +197,39 @@
                     const v = { scroll: round4(mult), duration: 0, ease: "INSTANT", absolute: false, strumline: "both" };
                     if (sec > 0) { v.duration = round4(sec * bpmAt(t) / 15); v.ease = "linear"; } // V-Slice usa steps (1 step = 15000/bpm ms)
                     eventsArr.push({ t, e: "ScrollSpeed", v });
+                } else if (key === "screenshake") {
+                    // Psych: value1 = "duración(s), intensidad" de camGame; value2 = lo mismo para camHUD.
+                    const g = s1.split(",").map(x => parseFloat(x)), h = s2.split(",").map(x => parseFloat(x));
+                    const sec = Number.isFinite(g[0]) ? g[0] : (Number.isFinite(h[0]) ? h[0] : 0.5);
+                    const ig = Number.isFinite(g[1]) ? g[1] : 0.05;
+                    const ih = Number.isFinite(h[1]) ? h[1] : 0;
+                    eventsArr.push({ t, e: "extra-events-cameraShakeEvent", v: { intensityCamGame: round4(Math.max(0, ig)), intensityCamHUD: round4(Math.max(0, ih)), duration: round4(Math.max(0.5, sec * bpmAt(t) / 15)), direction: 2 } });
+                } else if (key === "playsound") {
+                    const vol = parseFloat(s2);
+                    eventsArr.push({ t, e: "extra-events-playSoundEvent", v: { audioName: s1.replace(/\.(ogg|mp3|wav)$/i, ""), vol: round4(Number.isFinite(vol) ? Math.min(1, Math.max(0.1, vol)) : 1) } });
+                } else if (key === "changecharacter") {
+                    const w = s1.toLowerCase();
+                    const character = (w === "gf" || w === "girlfriend" || w === "2") ? "gf" : (w === "dad" || w === "opponent" || w === "1") ? "dad" : "bf";
+                    if (s2) eventsArr.push({ t, e: "CharacterChangeEvent", v: { character, newchar: s2, offsetX: 0, offsetY: 0, flipX: false } });
+                    else skippedEvents.set("Change Character", (skippedEvents.get("Change Character") || 0) + 1);
+                } else if (key === "cameraflash" || key === "flashcamera" || key === "flash") {
+                    const sec = parseFloat(s2);
+                    eventsArr.push({ t, e: "extra-events-cameraFlashEvent", v: { duration: round4(Math.max(0.5, (Number.isFinite(sec) ? sec : 0.5) * bpmAt(t) / 15)), applyToHud: false, color: packColorIndex(s1, 12) } });
+                } else if (key === "camerafade" || key === "fadecamera") {
+                    const sec = parseFloat(s2);
+                    eventsArr.push({ t, e: "extra-events-cameraFadeEvent", v: { color: packColorIndex(s1, 0), duration: round4(Math.max(0, (Number.isFinite(sec) ? sec : 0.5) * bpmAt(t) / 15)), shouldFadeIn: false, applyToHud: false } });
+                } else if (key === "camerarotate" || key === "rotatecamera") {
+                    // value1 = ángulo (o "camGame, camHUD"); value2 = duración en segundos.
+                    const a = s1.split(",").map(x => parseFloat(x));
+                    const ang = Number.isFinite(a[0]) ? a[0] : 0;
+                    const sec = parseFloat(s2);
+                    eventsArr.push({ t, e: "extra-events-cameraRotateEvent", v: { angleCamGame: ang, angleCamHUD: Number.isFinite(a[1]) ? a[1] : ang, duration: round4(Math.max(0.5, (Number.isFinite(sec) ? sec : 1) * bpmAt(t) / 15)), ease: "linear", easeDir: "In" } });
+                } else if (key === "vignette" || key === "vignetteeffect") {
+                    const i = parseFloat(s1), sec = parseFloat(s2);
+                    eventsArr.push({ t, e: "extra-events-vignEvent", v: { intensity: Number.isFinite(i) ? Math.min(10, Math.max(0, i)) : 1, duration: round4(Math.max(0.5, (Number.isFinite(sec) ? sec : 1) * bpmAt(t) / 15)), ease: "linear", easeDir: "In" } });
+                } else if (key === "playvideo") {
+                    if (s1) eventsArr.push({ t, e: "PlayVideo", v: { path: s1.replace(/\.mp4$/i, ""), isCutscene: 1, duration: 1, mute: false, disableControl: false, resync: true, zIndex: 300 } });
+                    else skippedEvents.set("Play Video", (skippedEvents.get("Play Video") || 0) + 1);
                 } else if (key.includes("zoom")) {
                     eventsArr.push({ t, e: "ZoomCamera", v: toZoom(key, v1) });
                 } else if (key) {
@@ -803,7 +902,7 @@
             const def = ss && typeof ss === "object" ? toNum(ss.default, NaN) : NaN;
             return Number.isFinite(def) ? def : 1;
         };
-        const handled = isPsych ? ["FocusCamera", "ZoomCamera", "PlayAnimation", "ScrollSpeed"] : ["FocusCamera", "ZoomCamera"];
+        const handled = isPsych ? ["FocusCamera", "ZoomCamera", "PlayAnimation", "ScrollSpeed", "extra-events-cameraShakeEvent", "extra-events-playSoundEvent", "CharacterChangeEvent"] : ["FocusCamera", "ZoomCamera"];
         const otherEvents = allEvents.filter(e => !handled.includes(e.e));
         if (otherEvents.length) {
             const names = [...new Set(otherEvents.map(e => e.e))].slice(0, 6).join(", ");
@@ -929,6 +1028,14 @@
                         if (psychWho === "bf" && anim === "hey") pushEv(e.t, "Hey!", "bf", "");
                         else if (psychWho === "gf" && anim === "cheer") pushEv(e.t, "Hey!", "gf", "");
                         else pushEv(e.t, "Play Animation", anim, psychWho);
+                    } else if (e.e === "extra-events-cameraShakeEvent") {
+                        const secs = Math.max(0, toNum(e.v.duration, 4)) * 15 / bpmAt(e.t);
+                        const ig = toNum(e.v.intensityCamGame, 0.02), ih = toNum(e.v.intensityCamHUD, 0.01);
+                        pushEv(e.t, "Screen Shake", `${round4(secs)}, ${round4(ig)}`, ih > 0 ? `${round4(secs)}, ${round4(ih)}` : "");
+                    } else if (e.e === "extra-events-playSoundEvent") {
+                        if (e.v.audioName) pushEv(e.t, "Play Sound", e.v.audioName, round4(toNum(e.v.vol, 1)));
+                    } else if (e.e === "CharacterChangeEvent") {
+                        if (e.v.newchar) pushEv(e.t, "Change Character", e.v.character || "bf", e.v.newchar);
                     }
                 });
             }
@@ -1001,7 +1108,7 @@
 
     const api = {
         GENERATED_BY, parseJson, getDiff, songKeyFromFile, slug, baseName,
-        isPsychEventsFile, looksLikePsychEvents, readPsychEventsFile, convertPsychToVSlice, convertCodenameToVSlice, buildVSliceMeta, convertVSliceToTarget,
+        isPsychEventsFile, looksLikePsychEvents, usedPackEvents, packFilesFor, PACK_EVENTS, readPsychEventsFile, convertPsychToVSlice, convertCodenameToVSlice, buildVSliceMeta, convertVSliceToTarget,
         isFunkinMakerFile, readFunkinMakerArchive, convertFunkinMakerToVSlice
     };
     if (typeof module !== "undefined" && module.exports) module.exports = api;

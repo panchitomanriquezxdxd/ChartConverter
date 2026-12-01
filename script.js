@@ -479,8 +479,16 @@ async function runForward() {
     metaArea.value = JSON.stringify(meta, null, 2);
 
     currentSongKey = songKey;
+    // Eventos del Modder's Tools Pack: si el chart los usa, el zip se entrega como un mod (ver downloadZipBtn).
+    const modIds = CC.usedPackEvents(finalChart.events);
+    if (modIds.length) {
+        const names = modIds.map(id => CC.PACK_EVENTS[id].label).join(", ");
+        warnings.push(tr("warn.packevents", { names }));
+    }
     currentPack = {
-        name: `${songKey}_VSlice_Pack.zip`,
+        name: `${songKey}_VSlice_${modIds.length ? "Mod" : "Pack"}.zip`,
+        modIds,
+        songKey,
         files: [
             { name: `${songKey}-chart.json`, content: chartArea.value },
             { name: `${songKey}-metadata.json`, content: metaArea.value }
@@ -626,7 +634,34 @@ downloadZipBtn.addEventListener("click", async () => {
     downloadZipBtn.disabled = true;
     try {
         const zip = new JSZip();
-        currentPack.files.forEach(f => zip.file(f.name, f.content));
+        if (currentPack.modIds && currentPack.modIds.length) {
+            // Estructura de mod de V-Slice: <mod>/_polymod_meta.json, scripts/, shaders/…, data/songs/<id>/<id>-chart|metadata.json
+            const root = `${currentPack.songKey}-mod`;
+            const rel = CC.packFilesFor(currentPack.modIds);
+            for (const path of rel) {
+                let data;
+                try {
+                    const res = await fetch("modpack/" + path.split("/").map(encodeURIComponent).join("/"));
+                    if (!res.ok) throw new Error("HTTP " + res.status);
+                    data = await res.arrayBuffer();
+                } catch (err) {
+                    throw new Error(tr("err.modpack", { file: path }));
+                }
+                if (path === "_polymod_meta.json") {
+                    // Se conserva la autoría original del pack; se añade el nombre del mod generado.
+                    try {
+                        const meta = JSON.parse(new TextDecoder().decode(data));
+                        meta.title = `${currentPack.songKey} (Chart Converter)`;
+                        meta.description = `Chart + extra events (Modder's Tools Pack). ${CC.GENERATED_BY}`;
+                        data = JSON.stringify(meta, null, 2);
+                    } catch (e) { /* se deja tal cual */ }
+                }
+                zip.file(`${root}/${path}`, data);
+            }
+            currentPack.files.forEach(f => zip.file(`${root}/data/songs/${currentPack.songKey}/${f.name}`, f.content));
+        } else {
+            currentPack.files.forEach(f => zip.file(f.name, f.content));
+        }
         const blob = await zip.generateAsync({ type: "blob" });
         await saveFile(blob, currentPack.name);
     } catch (err) {

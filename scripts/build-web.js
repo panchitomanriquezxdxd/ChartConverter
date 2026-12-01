@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, "..");
 const out = path.join(root, "www");
 
 const FILES = ["index.html", "style.css", "script.js", "i18n.js", "converter.js", "manifest.webmanifest", "favicon.svg", "favicon.ico"];
-const DIRS = ["icons", "vendor"];
+const DIRS = ["icons", "vendor", "modpack"];
 
 const missing = [...FILES, ...DIRS].filter(p => !fs.existsSync(path.join(root, p)));
 if (missing.length) {

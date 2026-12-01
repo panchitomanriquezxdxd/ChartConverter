@@ -55,6 +55,7 @@
       "favicon.ico",
       "icons/**",
       "vendor/**",
+      "modpack/**",
       "package.json"
     ],
     "win": {
